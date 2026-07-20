@@ -73,7 +73,7 @@ Reservoir::Reservoir(std::string name, Options& alloptions, Solver*)
       options["diagnose"].doc("Save additional diagnostics?").withDefault<bool>(false);
 
   reservoir_sink_only = 
-    options["reservoir_sink_only"].doc("Set reservoir to only take particles away?").withDefault<bool>(true);
+    options["reservoir_sink_only"].doc("Set reservoir to only take particles away?").withDefault<bool>(false);
 
   density_floor = options["density_floor"].doc("Minimum density floor [m^-3]").withDefault<BoutReal>(1e-7) / Nnorm;
 
@@ -138,11 +138,13 @@ void Reservoir::transform_impl(GuardedOptions& state) {
   // Bi-channel reservoir (Assumed to be neutral reservoir)
   // if Nrate_local > 0, then particles are transferred from the reservoir to the plasma
   // at the reservoir temperature, currently the transport is assumed to be purley radial
-  // meaning that the parallel momentum is set to zero
+  // meaning that the parallel momentum is set to zero. The exchange rate in this
+  // direction is set by the reservoir's own thermal velocity (vth_res)
   // if Nrate_local < 0, then particles are transferred from the plasma to the reservoir
   // at the plasma temperature, the neutral momentum is transferred from the plasma, where it is
   // assumed to travel ballistically to the wall, where it is reflected and eventually thermalises
-  // with the reservoir.
+  // with the reservoir. The exchange rate in this direction is set by the local thermal
+  // velocity (vth_local), since the flux is driven by local plasma conditions.
 
   // TODO: add option to allow for plasma reservoir
   // TODO: allow for partial parallel momentum
@@ -173,7 +175,13 @@ void Reservoir::transform_impl(GuardedOptions& state) {
   Field3D NV = GET_NOBOUNDARY(Field3D, species["momentum"]);
   const BoutReal AA = get<BoutReal>(species["AA"]);
 
-  Field3D vth = 0.25 * sqrt( (8*T) / (PI*AA) );
+  // Local thermal velocity: sets the rate when the plasma is the source (sink branch)
+  Field3D vth_local = 0.25 * sqrt( (8*T) / (PI*AA) );
+
+  // Reservoir thermal velocities: set the rate when the reservoir is the source
+  // (sourcing branch). Computed once per reservoir since reservoir T is fixed.
+  const BoutReal vth_res_main_sol = 0.25 * sqrt( (8*temperature_main_sol) / (PI*AA) );
+  const BoutReal vth_res_div_sol  = 0.25 * sqrt( (8*temperature_div_sol)  / (PI*AA) );
 
   Field3D Nfloor = softFloor(N, density_floor);
 
@@ -182,8 +190,19 @@ void Reservoir::transform_impl(GuardedOptions& state) {
     // Main SOL reservoir
     //////////////////////////////////////////
       if (lpar[i] <= baffle_position) {
-        BoutReal Nrate_local =
-            (density_main_sol - Nfloor[i]) * area[i] * vth[i] * velocity_factor_main_sol;
+        // Determine if reservoir is source or sink
+        bool sourcing_main_sol = (density_main_sol > Nfloor[i]);
+
+        BoutReal vth_main_sol = vth_local[i];
+        if (sourcing_main_sol) {
+          // If reservoir is source, use reservoir thermal velocity
+          vth_main_sol = vth_res_main_sol;
+        }
+
+        BoutReal density_diff_main_sol = density_main_sol - Nfloor[i];
+        BoutReal Nrate_local = density_diff_main_sol * area[i]
+                                * velocity_factor_main_sol * vth_main_sol;
+
         if (reservoir_sink_only && Nrate_local > 0) {
           Nrate_local = 0;
         }
@@ -202,15 +221,27 @@ void Reservoir::transform_impl(GuardedOptions& state) {
           energy_source_main_sol[i]   += (3. / 2) * Prate / volume[i];
           momentum_source_main_sol[i] += NVrate / volume[i];
         }
-      
+        // Update the location and Nrate for diagnostics
         location_main_sol[i] = 1;
         Nrate[i] = Nrate_local;
       }
     // Divertor SOL reservoir
     //////////////////////////////////////////
     if (lpar[i] > baffle_position) {
-      BoutReal Nrate_local =
-          (density_div_sol - Nfloor[i]) * area[i] * vth[i] * velocity_factor_div_sol;
+
+      // Determine if reservoir is source or sink
+      bool sourcing_div_sol = (density_div_sol > Nfloor[i]);
+
+      BoutReal vth_div_sol = vth_local[i];
+      if (sourcing_div_sol) {
+        // If reservoir is source, use reservoir thermal velocity
+        vth_div_sol = vth_res_div_sol;
+      }
+
+      BoutReal density_diff_div_sol = density_div_sol - Nfloor[i];
+      BoutReal Nrate_local = density_diff_div_sol * area[i]
+                              * velocity_factor_div_sol * vth_div_sol;
+
       if (reservoir_sink_only && Nrate_local > 0) {
         Nrate_local = 0;
       }
@@ -228,6 +259,7 @@ void Reservoir::transform_impl(GuardedOptions& state) {
         energy_source_div_sol[i]   += (3. / 2) * Prate / volume[i];
         momentum_source_div_sol[i] += NVrate / volume[i];
       }
+      // Update the location and Nrate for diagnostics
       location_div_sol[i] = 1;
       Nrate[i] = Nrate_local;
     }
