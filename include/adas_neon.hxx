@@ -113,6 +113,12 @@ private:
   }
 };
 
+static_assert(ADASNeonIonisation<0>::type == std::string_view("ne + e -> ne+ + 2e"));
+static_assert(ADASNeonRecombination<0>::type == std::string_view("ne+ + e -> ne"));
+static_assert(ADASNeonCX<0, 'd'>::type == std::string_view("ne+ + d -> ne + d+"));
+static_assert(ADASNeonIonisation<9>::type ==
+              std::string_view("ne+9 + e -> ne+10 + 2e"));
+
 namespace {
 // Ionisation by electron-impact
 RegisterComponent<ADASNeonIonisation<0>> register_ionisation_ne0;

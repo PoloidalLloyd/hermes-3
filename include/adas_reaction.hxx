@@ -55,7 +55,7 @@ struct OpenADAS : public hermes::ReactionBase {
   ///               and negative for ionisation
   ///
   /// Notes
-  ///  - The rate and radiation file names have "json_database/" prepended
+  ///  - Rate files are read from json_database_dir (the same directory as Amjuel data)
   ///
   OpenADAS(std::string name, const Options& units, const std::string& rate_file,
            const std::string& radiation_file, std::string from_ion, std::string to_ion,
@@ -65,8 +65,9 @@ struct OpenADAS : public hermes::ReactionBase {
             {readIfSet("species:{sp}:charge"), readOnly("species:{sp}:AA"),
              readOnly("species:{from_ion}:{val}"), readOnly("species:e:{e_val}"),
              readWrite("species:{sp}:{w_val}"), readWrite("species:e:{ew_val}")}),
-        rate_coef(std::string("json_database/") + rate_file, level),
-        radiation_coef(std::string("json_database/") + radiation_file, level),
+        rate_coef((get_json_db_dir(Options::root()) / rate_file).string(), level),
+        radiation_coef((get_json_db_dir(Options::root()) / radiation_file).string(),
+                       level),
         electron_heating(electron_heating) {
     // Get the units
     Tnorm = get<BoutReal>(units["eV"]);
@@ -110,7 +111,7 @@ struct OpenADASChargeExchange : public hermes::ReactionBase {
                                                readOnly("species:{from_ion}:{val}"),
                                                readOnly("species:e:{e_val}"),
                                                readWrite("species:{sp}:{w_val}")}),
-        rate_coef(std::string("json_database/") + rate_file, level) {
+        rate_coef((get_json_db_dir(Options::root()) / rate_file).string(), level) {
     // Get the units
     Tnorm = get<BoutReal>(units["eV"]);
     Nnorm = get<BoutReal>(units["inv_meters_cubed"]);
@@ -155,7 +156,11 @@ struct NamedOpenADASChargeExchange : public OpenADASChargeExchange {
 
 template <std::size_t N>
 constexpr std::string_view to_string_view(const char (&char_array)[N]) {
-  return std::string_view(char_array, N);
+  // String literals include a trailing '\0'. Keeping it embeds a null in the
+  // reaction name, so the factory cannot match the input-file string.
+  // Charge-exchange fragments are raw char arrays and are not null-terminated.
+  const std::size_t len = (N > 0 && char_array[N - 1] == '\0') ? N - 1 : N;
+  return std::string_view(char_array, len);
 }
 
 template <template <int> typename species_name, int level>

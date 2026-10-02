@@ -176,12 +176,14 @@ Field3D calculate_Lpar() {
 
     Field3D effective_magnetic_field_strength = total_magnetic_field / transport_broadening;
 
-    BOUT_FOR(i, coord->Bxy.getRegion("RGN_ALL")) {
-        coord->Bxy[i] = std::numeric_limits<BoutReal>::quiet_NaN();
-    }
-
-    for (int j = mesh->ystart; j <= mesh->yend; ++j) {
-        coord->J(0, j) = 1 / effective_magnetic_field_strength(0, j, 0) / Lnorm;
+    // 1D grids have no Bxy. Write the physical |B| so operators that need it
+    // (ion viscosity: eta/Bxy, sqrt(B), Grad_par(log B)) stay finite.
+    // Poisoning Bxy with NaN was a tripwire and crashes braginskii_ion_viscosity.
+    for (int j = 0; j < mesh->LocalNy; ++j) {
+        coord->Bxy(0, j) = total_magnetic_field(0, j, 0);
+        if ((j >= mesh->ystart) && (j <= mesh->yend)) {
+            coord->J(0, j) = 1 / effective_magnetic_field_strength(0, j, 0) / Lnorm;
+        }
     }
 
     Field3D dlpar = Field3D(coord->dy) / Lnorm;
